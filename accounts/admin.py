@@ -4,7 +4,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
 from django.core.exceptions import ValidationError
 
-from .models import User
+from .models import ContactMessage, User
 
 
 class UserCreationForm(forms.ModelForm):
@@ -16,7 +16,7 @@ class UserCreationForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ("email", "full_name")
+        fields = ("email", "full_name", "role")
 
     def clean_password2(self):
         password1 = self.cleaned_data.get("password1")
@@ -28,6 +28,8 @@ class UserCreationForm(forms.ModelForm):
     def save(self, commit=True):
         user = super().save(commit=False)
         user.set_password(self.cleaned_data["password1"])
+        if user.role == User.Role.ADMIN:
+            user.is_staff = True
         if commit:
             user.save()
         return user
@@ -52,17 +54,52 @@ class UserAdmin(BaseUserAdmin):
     add_form = UserCreationForm
     model = User
     ordering = ("email",)
-    list_display = ("email", "full_name", "is_staff", "is_active")
-    list_filter = ("is_staff", "is_superuser", "is_active", "groups")
-    search_fields = ("email", "full_name")
+    list_display = (
+        "email",
+        "full_name",
+        "role",
+        "profile_completed",
+        "is_staff",
+        "is_active",
+    )
+    list_filter = (
+        "role",
+        "profile_completed",
+        "is_staff",
+        "is_superuser",
+        "is_active",
+        "groups",
+    )
+    search_fields = ("email", "full_name", "phone", "organization")
 
     fieldsets = (
         (None, {"fields": ("email", "password")}),
-        ("Personal info", {"fields": ("full_name",)}),
+        ("Personal info", {"fields": ("full_name", "phone", "bio")}),
+        (
+            "Professional info",
+            {
+                "fields": (
+                    "job_title",
+                    "organization",
+                    "location",
+                    "website",
+                )
+            },
+        ),
+        (
+            "Profile",
+            {
+                "fields": (
+                    "avatar",
+                    "profile_completed",
+                )
+            },
+        ),
         (
             "Permissions",
             {
                 "fields": (
+                    "role",
                     "is_active",
                     "is_staff",
                     "is_superuser",
@@ -78,8 +115,23 @@ class UserAdmin(BaseUserAdmin):
             None,
             {
                 "classes": ("wide",),
-                "fields": ("email", "full_name", "password1", "password2"),
+                "fields": (
+                    "email",
+                    "full_name",
+                    "role",
+                    "password1",
+                    "password2",
+                ),
             },
         ),
     )
     filter_horizontal = ("groups", "user_permissions")
+
+
+@admin.register(ContactMessage)
+class ContactMessageAdmin(admin.ModelAdmin):
+    list_display = ("subject", "name", "email", "status", "created_at")
+    list_filter = ("status", "created_at")
+    search_fields = ("name", "email", "subject", "message")
+    readonly_fields = ("user", "created_at", "updated_at")
+    list_per_page = 25

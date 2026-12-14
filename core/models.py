@@ -51,6 +51,16 @@ def document_upload_path(instance, filename):
 
 
 class Document(TimeStampedModel):
+    class Category(models.TextChoices):
+        IDENTITY = "identity", "Identity"
+        EDUCATION = "education", "Education"
+        PROPERTY = "property", "Property"
+        MEDICAL = "medical", "Medical"
+        FINANCIAL = "financial", "Financial"
+        LEGAL = "legal", "Legal"
+        EMPLOYMENT = "employment", "Employment"
+        OTHER = "other", "Other"
+
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -65,11 +75,19 @@ class Document(TimeStampedModel):
     )
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
+    category = models.CharField(
+        max_length=20,
+        choices=Category.choices,
+        blank=True,
+        default="",
+    )
+    reference = models.CharField(max_length=255, blank=True, default="")
     file = models.FileField(upload_to=document_upload_path)
     original_name = models.CharField(max_length=255, blank=True, default="")
     file_size = models.PositiveBigIntegerField(default=0)
     mime_type = models.CharField(max_length=100, blank=True, default="")
     version = models.PositiveIntegerField(default=1)
+    sha256 = models.CharField(max_length=64, blank=True, default="", db_index=True)
     is_trashed = models.BooleanField(default=False)
     trashed_at = models.DateTimeField(null=True, blank=True)
 
@@ -148,6 +166,8 @@ class ActivityLog(models.Model):
         DOCUMENT_DELETED = "document_deleted", "Document permanently deleted"
         DOCUMENT_DOWNLOADED = "document_downloaded", "Document downloaded"
         DOCUMENT_SHARED = "document_shared", "Document shared"
+        DOCUMENT_VERIFIED = "document_verified", "Document verified"
+        DOCUMENT_TAMPERED = "document_tampered", "Document verification failed"
         SHARE_REMOVED = "share_removed", "Share removed"
         FOLDER_CREATED = "folder_created", "Folder created"
         FOLDER_UPDATED = "folder_updated", "Folder updated"
@@ -186,6 +206,115 @@ class ActivityLog(models.Model):
 
     def __str__(self):
         return f"{self.user} - {self.action}"
+
+
+class VerificationRecord(models.Model):
+    """Result of comparing a document fingerprint with its stored SHA-256."""
+
+    class Status(models.TextChoices):
+        VERIFIED = "verified", "Verified"
+        TAMPERED = "tampered", "Tampered"
+        MISSING = "missing", "File missing"
+
+    class Source(models.TextChoices):
+        STORED_FILE = "stored_file", "Stored file"
+        UPLOADED_FILE = "uploaded_file", "Uploaded file"
+
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.CASCADE,
+        related_name="verifications",
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="verifications",
+    )
+    status = models.CharField(max_length=20, choices=Status.choices)
+    source = models.CharField(
+        max_length=20,
+        choices=Source.choices,
+        default=Source.STORED_FILE,
+    )
+    expected_hash = models.CharField(max_length=64, blank=True, default="")
+    actual_hash = models.CharField(max_length=64, blank=True, default="")
+    file_name = models.CharField(max_length=255, blank=True, default="")
+    note = models.CharField(max_length=255, blank=True, default="")
+    # Person C fills this in once the document hash is anchored on chain.
+    blockchain_tx_hash = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=("document", "created_at")),
+            models.Index(fields=("status", "created_at")),
+        ]
+
+    def __str__(self):
+        return f"{self.document} - {self.status}"
+
+
+class Notification(models.Model):
+    class Type(models.TextChoices):
+        DOCUMENT_SHARED = "document_shared", "Document shared"
+        VERIFICATION_PASSED = "verification_passed", "Verification passed"
+        VERIFICATION_FAILED = "verification_failed", "Verification failed"
+        VERIFICATION_MISSING = "verification_missing", "File missing"
+        SYSTEM = "system", "System"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    type = models.CharField(
+        max_length=30,
+        choices=Type.choices,
+        default=Type.SYSTEM,
+    )
+    title = models.CharField(max_length=150)
+    message = models.CharField(max_length=500, blank=True, default="")
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="notifications",
+    )
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=("user", "is_read", "created_at")),
+        ]
+
+    def __str__(self):
+        return f"{self.user} - {self.title}"
+
+
+def notify(user, *, type, title, message="", document=None):
+    """Create an in-app notification; safe to call with a missing user."""
+
+    if user is None:
+        return None
+
+    return Notification.objects.create(
+        user=user,
+        type=type,
+        title=title[:150],
+        message=message[:500],
+        document=document,
+    )
 
 
 def log_activity(user, action, *, document=None, folder=None, description=""):

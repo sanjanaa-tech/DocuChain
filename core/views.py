@@ -16,15 +16,22 @@ from .models import (
     Document,
     DocumentShare,
     Folder,
+    Notification,
+    VerificationRecord,
     log_activity,
+    notify,
 )
-from .permissions import IsDocumentAccess
+from .permissions import IsDocumentAccess, IsDocumentVerificationAccess
 from .serializers import (
     ActivityLogSerializer,
     DocumentSerializer,
     DocumentShareSerializer,
     FolderSerializer,
+    NotificationSerializer,
+    VerificationRecordSerializer,
+    VerifyDocumentSerializer,
 )
+from .verification import verify_document
 
 
 class HealthCheckView(APIView):
@@ -310,6 +317,16 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 document=document,
                 description=f'Shared "{document.title}" with {user.email}',
             )
+            notify(
+                user,
+                type=Notification.Type.DOCUMENT_SHARED,
+                title="Document shared with you",
+                message=(
+                    f"{request.user.full_name or request.user.email} shared "
+                    f'"{document.title}" with you.'
+                ),
+                document=document,
+            )
 
         return Response(
             DocumentShareSerializer(share).data,
@@ -352,6 +369,42 @@ class DocumentViewSet(viewsets.ModelViewSet):
             description=f'Removed access for {email}',
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[IsAuthenticated, IsDocumentVerificationAccess],
+    )
+    def verify(self, request, pk=None):
+        """Compare the stored file (or an uploaded copy) with the SHA-256."""
+
+        document = self.get_object()
+        serializer = VerifyDocumentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        record = verify_document(
+            document,
+            user=request.user,
+            uploaded_file=serializer.validated_data.get("file"),
+            note=serializer.validated_data.get("note", ""),
+        )
+        return Response(VerificationRecordSerializer(record).data)
+
+    @action(detail=True, methods=["get"], url_path="verifications")
+    def verifications(self, request, pk=None):
+        document = self.get_object()
+        queryset = document.verifications.select_related(
+            "requested_by", "document"
+        ).all()
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = VerificationRecordSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        return Response(
+            VerificationRecordSerializer(queryset, many=True).data
+        )
 
     @action(detail=False, methods=["get"])
     def stats(self, request):
@@ -402,3 +455,107 @@ class ActivityLogViewSet(viewsets.ReadOnlyModelViewSet):
             .select_related("user", "document", "folder")
             .distinct()
         )
+
+
+class VerificationHistoryViewSet(viewsets.ReadOnlyModelViewSet):
+    """Verification attempts on documents the user owns or can access."""
+
+    serializer_class = VerificationRecordSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [OrderingFilter]
+    ordering_fields = ["created_at", "status"]
+    ordering = ["-created_at"]
+
+    def get_queryset(self):
+        user = self.request.user
+        queryset = (
+            VerificationRecord.objects.filter(
+                Q(document__owner=user)
+                | Q(document__shares__shared_with=user)
+            )
+            .select_related("document", "requested_by")
+            .distinct()
+        )
+
+        document = self.request.query_params.get("document")
+        if document:
+            queryset = queryset.filter(document_id=document)
+
+        status_filter = self.request.query_params.get("status")
+        if status_filter in VerificationRecord.Status.values:
+            queryset = queryset.filter(status=status_filter)
+
+        return queryset
+
+
+class NotificationViewSet(viewsets.ModelViewSet):
+    """In-app notifications for the signed-in user."""
+
+    serializer_class = NotificationSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = [
+        "get",
+        "post",
+        "patch",
+        "delete",
+        "head",
+        "options",
+    ]
+    filter_backends = [OrderingFilter]
+    ordering_fields = ["created_at"]
+    ordering = ["-created_at"]
+
+    def get_queryset(self):
+        queryset = Notification.objects.filter(
+            user=self.request.user
+        ).select_related("document")
+
+        is_read = self.request.query_params.get("is_read")
+        if is_read is not None:
+            if is_read.lower() in {"1", "true", "yes"}:
+                queryset = queryset.filter(is_read=True)
+            elif is_read.lower() in {"0", "false", "no"}:
+                queryset = queryset.filter(is_read=False)
+
+        type_filter = self.request.query_params.get("type")
+        if type_filter in Notification.Type.values:
+            queryset = queryset.filter(type=type_filter)
+
+        return queryset
+
+    def perform_update(self, serializer):
+        notification = serializer.save()
+        update_fields = []
+
+        if notification.is_read and notification.read_at is None:
+            notification.read_at = timezone.now()
+            update_fields.append("read_at")
+        elif not notification.is_read and notification.read_at is not None:
+            notification.read_at = None
+            update_fields.append("read_at")
+
+        if update_fields:
+            notification.save(update_fields=update_fields)
+
+    @action(detail=True, methods=["post"], url_path="mark-read")
+    def mark_read(self, request, pk=None):
+        notification = self.get_object()
+        if not notification.is_read:
+            notification.is_read = True
+            notification.read_at = timezone.now()
+            notification.save(update_fields=["is_read", "read_at"])
+
+        return Response(self.get_serializer(notification).data)
+
+    @action(detail=False, methods=["post"], url_path="mark-all-read")
+    def mark_all_read(self, request):
+        updated = self.get_queryset().filter(is_read=False).update(
+            is_read=True,
+            read_at=timezone.now(),
+        )
+        return Response({"updated": updated})
+
+    @action(detail=False, methods=["get"], url_path="unread-count")
+    def unread_count(self, request):
+        count = self.get_queryset().filter(is_read=False).count()
+        return Response({"unread": count})

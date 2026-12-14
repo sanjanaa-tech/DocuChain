@@ -1,18 +1,64 @@
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.urls import reverse
 from rest_framework import serializers
 
-from .models import User
+from common.validators import validate_avatar
+
+from .models import ContactMessage, User
 
 
 class UserSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(read_only=True)
+    avatar_url = serializers.SerializerMethodField()
+    role = serializers.CharField(read_only=True)
+    is_staff = serializers.BooleanField(read_only=True)
+    profile_completed = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = User
-        fields = ("id", "email", "full_name", "date_joined")
-        read_only_fields = ("id", "email", "date_joined")
+        fields = (
+            "id",
+            "email",
+            "full_name",
+            "role",
+            "is_staff",
+            "phone",
+            "bio",
+            "avatar_url",
+            "job_title",
+            "organization",
+            "location",
+            "website",
+            "profile_completed",
+            "date_joined",
+        )
+        read_only_fields = (
+            "id",
+            "email",
+            "role",
+            "is_staff",
+            "avatar_url",
+            "profile_completed",
+            "date_joined",
+        )
+
+    def get_avatar_url(self, obj):
+        if not obj.avatar:
+            return None
+        path = reverse("profile-avatar")
+        request = self.context.get("request")
+        return request.build_absolute_uri(path) if request else path
+
+    def validate_full_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Full name cannot be blank.")
+        return value
+
+    def validate_phone(self, value):
+        return value.strip()
 
 
 class UserSummarySerializer(serializers.ModelSerializer):
@@ -119,3 +165,147 @@ class ChangePasswordSerializer(serializers.Serializer):
         user.set_password(self.validated_data["new_password"])
         user.save(update_fields=["password"])
         return user
+
+
+class AvatarUploadSerializer(serializers.Serializer):
+    avatar = serializers.ImageField(validators=[validate_avatar])
+
+
+class ProfileSetupSerializer(serializers.ModelSerializer):
+    full_name = serializers.CharField(required=True, allow_blank=False)
+    avatar = serializers.ImageField(
+        required=False,
+        allow_null=True,
+        validators=[validate_avatar],
+    )
+
+    class Meta:
+        model = User
+        fields = (
+            "full_name",
+            "phone",
+            "bio",
+            "avatar",
+            "job_title",
+            "organization",
+            "location",
+            "website",
+        )
+
+    def validate_full_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Full name cannot be blank.")
+        return value
+
+    def update(self, instance, validated_data):
+        old_avatar = instance.avatar if instance.avatar else None
+        instance = super().update(instance, validated_data)
+
+        if (
+            "avatar" in validated_data
+            and old_avatar
+            and old_avatar.name != instance.avatar.name
+        ):
+            old_avatar.delete(save=False)
+
+        if not instance.profile_completed:
+            instance.profile_completed = True
+            instance.save(update_fields=["profile_completed"])
+
+        return instance
+
+
+class ForgotPasswordSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+
+class ResetPasswordSerializer(serializers.Serializer):
+    new_password = serializers.CharField(write_only=True, min_length=8)
+    confirm_password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["confirm_password"]:
+            raise serializers.ValidationError(
+                {"confirm_password": "Passwords do not match."}
+            )
+
+        try:
+            validate_password(
+                attrs["new_password"],
+                user=self.context.get("user"),
+            )
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                {"new_password": list(exc.messages)}
+            ) from exc
+
+        return attrs
+
+    def save(self, **kwargs):
+        user = self.context["user"]
+        user.set_password(self.validated_data["new_password"])
+        user.save(update_fields=["password"])
+        return user
+
+
+class ContactMessageCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ContactMessage
+        fields = ("name", "email", "subject", "message")
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Name cannot be blank.")
+        return value
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+    def validate_subject(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Subject cannot be blank.")
+        return value
+
+    def validate_message(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Message cannot be blank.")
+        if len(value) > 5000:
+            raise serializers.ValidationError(
+                "Message cannot be longer than 5000 characters."
+            )
+        return value
+
+
+class ContactMessageSerializer(serializers.ModelSerializer):
+    user = UserSummarySerializer(read_only=True)
+
+    class Meta:
+        model = ContactMessage
+        fields = (
+            "id",
+            "user",
+            "name",
+            "email",
+            "subject",
+            "message",
+            "status",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = (
+            "id",
+            "user",
+            "name",
+            "email",
+            "subject",
+            "message",
+            "created_at",
+            "updated_at",
+        )

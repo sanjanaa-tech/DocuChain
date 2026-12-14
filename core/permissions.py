@@ -24,3 +24,16 @@ class IsDocumentAccess(BasePermission):
             ).exists()
 
         return False
+
+
+class IsDocumentVerificationAccess(BasePermission):
+    """Owner or any shared user may run a verification."""
+
+    message = "You do not have access to verify this document."
+
+    def has_object_permission(self, request, view, obj):
+        user = request.user
+        return (
+            obj.owner_id == user.id
+            or obj.shares.filter(shared_with=user).exists()
+        )

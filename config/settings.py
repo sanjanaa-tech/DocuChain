@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "rest_framework.authtoken",
     "corsheaders",
     # Local
+    "common",
     "core",
     "accounts",
 ]
@@ -147,7 +148,9 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "DEFAULT_PAGINATION_CLASS": (
+        "common.pagination.StandardResultsSetPagination"
+    ),
     "PAGE_SIZE": 20,
     "DEFAULT_PARSER_CLASSES": [
         "rest_framework.parsers.JSONParser",
@@ -191,7 +194,38 @@ MEDIA_ROOT = BASE_DIR / "media"
 MAX_DOCUMENT_UPLOAD_SIZE = int(
     os.getenv("MAX_DOCUMENT_UPLOAD_SIZE", str(25 * 1024 * 1024))
 )
+# The static frontend advertises a 10 MB limit (js/config.js).
+FRONTEND_MAX_DOCUMENT_UPLOAD_SIZE = int(
+    os.getenv("FRONTEND_MAX_DOCUMENT_UPLOAD_SIZE", str(10 * 1024 * 1024))
+)
 DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_DOCUMENT_UPLOAD_SIZE
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
+# 2 MB per avatar by default.
+MAX_AVATAR_UPLOAD_SIZE = int(
+    os.getenv("MAX_AVATAR_UPLOAD_SIZE", str(2 * 1024 * 1024))
+)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+
+# ---------------------------------------------------------------------------
+# Frontend links and email (password reset, contact form)
+# ---------------------------------------------------------------------------
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
+CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "support@docuchain.local")
+
+EMAIL_BACKEND = os.getenv(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend",
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "25"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", False)
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL",
+    "DocuChain <no-reply@docuchain.local>",
+)

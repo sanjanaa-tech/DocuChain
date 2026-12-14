@@ -5,10 +5,22 @@ Django + Django REST Framework backend for a document management system.
 ## Current features
 
 - Email/password authentication with DRF token auth
-- Register, login, logout, profile, change password
+- Register, login, logout, password change, forgot/reset password by email
+- Profile setup and editing (bio, phone, job title, organization, location,
+  website)
+- Avatar upload, replacement, download, and removal
+- Contact form with optional signed-in user and staff-only inbox
+- Role-based permissions (`user` / `admin`) with reusable `common` permission
+  classes
 - User lookup for the share dialog
 - Folder CRUD (owner-scoped, nested folders, duplicate-name protection)
 - Document upload / list / update / download
+- SHA-256 fingerprint stored on upload and refreshed on file replacement
+- Document verification against the stored fingerprint, including uploaded
+  copies (`verified` / `tampered` / `missing`)
+- Verification history per document and across all accessible documents
+- In-app notifications (shares, verification results) with unread count and
+  mark-read actions
 - Search (`search`), folder filter, ordering and pagination
 - Soft delete (trash), restore, and permanent delete
 - Per-document sharing with `view` and `edit` permissions
@@ -27,7 +39,7 @@ API details: [API.md](API.md)
 ## Setup
 
 ```powershell
-cd C:\Users\hp\Desktop\Doc_Chain
+cd C:\Users\ADMIN\Desktop\Doc_Chain
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
@@ -67,6 +79,14 @@ Django admin is at `http://127.0.0.1:8000/admin/`.
 | `DB_PORT` | MySQL port | `3306` |
 | `CORS_ALLOWED_ORIGINS` | Frontend origin(s) | localhost:3000/5173 |
 | `MAX_DOCUMENT_UPLOAD_SIZE` | Max upload bytes | 25 MB |
+| `MAX_AVATAR_UPLOAD_SIZE` | Max avatar bytes | 2 MB |
+| `FRONTEND_URL` | Base URL used in password-reset links | `http://localhost:5173` |
+| `CONTACT_EMAIL` | Contact-form notification recipient | `support@docuchain.local` |
+| `EMAIL_BACKEND` | Django email backend | console backend |
+| `EMAIL_HOST` / `EMAIL_PORT` | SMTP server | `localhost` / `25` |
+| `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | SMTP credentials | empty |
+| `EMAIL_USE_TLS` | Use TLS for SMTP | `False` |
+| `DEFAULT_FROM_EMAIL` | Sender address | `DocuChain <no-reply@docuchain.local>` |
 
 The real `.env` file is git-ignored.
 
@@ -91,7 +111,7 @@ $env:DB_ENGINE = "sqlite"
 
 ## Next steps
 
-- Email verification and password reset emails
+- Email verification on registration
 - Document version history (currently the version number increments on file
   replacement, but old files are not retained)
 - Folder sharing

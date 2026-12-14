@@ -18,16 +18,15 @@ staticfiles/
 media/
 *.log
 
-# Editors / OS
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
 # Database backups
+backups/
 *.sql
 
 # Old virtual environment backup
 venv_old_backup/
 
-# User-uploaded documents
- Add media/
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
